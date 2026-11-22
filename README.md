@@ -19,6 +19,9 @@ Everything runs on your own computer. No image is ever uploaded to the internet.
 > **If macOS says "cannot be opened because it is from an unidentified developer" the first time:**
 > **Right-click `start.command` → Open → Open**. You only need to do this once.
 
+> **If the Terminal window says "Operation not permitted" or "macOS is blocking Terminal":**
+> macOS hasn't given Terminal access to the folder. Go to **System Settings → Privacy & Security → Files and Folders → Terminal**, turn on **Documents Folder** (or whichever folder the app is in), then double-click `start.command` again.
+
 ### Windows
 Double-click **`start.bat`** in the `image-optimizer` folder.
 
