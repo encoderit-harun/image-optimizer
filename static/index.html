@@ -70,6 +70,18 @@
   .st.warn { background: var(--warn-weak); color: var(--warn); }
   .st.error { background: var(--err-weak); color: var(--err); }
   .note { display: block; font-size: 12px; color: var(--muted); margin-top: 3px; max-width: 300px; }
+  .toast { position: fixed; right: 20px; bottom: 20px; z-index: 50; max-width: 420px; width: calc(100% - 40px);
+    background: var(--card); border: 1px solid var(--ok); border-left: 5px solid var(--ok); border-radius: 10px;
+    padding: 14px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.35); transform: translateY(20px); opacity: 0;
+    transition: transform .25s, opacity .25s; pointer-events: none; }
+  .toast.show { transform: none; opacity: 1; pointer-events: auto; }
+  .toast.warn { border-color: var(--warn); }
+  .toast-title { font-weight: 650; font-size: 15px; color: var(--ok); padding-right: 22px; }
+  .toast.warn .toast-title { color: var(--warn); }
+  .toast-body { font-size: 13px; color: var(--muted); margin-top: 4px; word-break: break-all; }
+  .toast-actions { margin-top: 10px; display: flex; gap: 8px; }
+  .toast-close { position: absolute; top: 8px; right: 8px; border: 0; background: none; color: var(--muted);
+    font-size: 18px; line-height: 1; padding: 4px 6px; }
   .hidden { display: none !important; }
   .offline { background: var(--err-weak); color: var(--err); padding: 10px 14px; border-radius: 8px; margin-top: 14px; }
 </style>
@@ -149,6 +161,13 @@
   </div>
 </div>
 
+<div class="toast" id="toast" role="status" aria-live="polite">
+  <button class="toast-close" id="toastClose" aria-label="Close">×</button>
+  <div class="toast-title" id="toastTitle"></div>
+  <div class="toast-body" id="toastBody"></div>
+  <div class="toast-actions"><button class="primary" id="toastOpen">Open folder</button></div>
+</div>
+
 <footer class="site-footer">
   <div class="footer-inner">
     <img src="/static/brand/favicon.webp" alt="" width="112" height="124">
@@ -174,7 +193,7 @@
     workers = info.workers || 2;
     if (!info.avif) {
       const r = document.querySelector('input[name=fmt][value=avif]');
-      r.dataset.na = '1'; $('avifNA').classList.remove('hidden');
+      r.dataset.na = '1'; r.disabled = true; $('avifNA').classList.remove('hidden');
     }
   }).catch(() => $('offline').classList.remove('hidden'));
 
@@ -260,6 +279,9 @@
       ? 'On: every image is compressed and converted to the selected format.'
       : 'Off: each image keeps its format and is only compressed.';
   };
+  // Convert to WebP is on by default.
+  $('convert').checked = true;
+  $('convert').onchange();
 
   // ---------- results ----------
   function render(job) {
@@ -285,7 +307,7 @@
       `<td class="n">${saved}</td>` +
       `<td>${has ? esc(r.format) : '—'}</td>` +
       `<td><span class="st ${job.state}">${label}</span>${r.note ? `<span class="note">${esc(r.note)}</span>` : ''}</td>` +
-      `<td>${has ? `<a class="btnlink" href="/api/file?batch=${encodeURIComponent(batch)}&path=${encodeURIComponent(r.file)}&inline=1" target="_blank" rel="noopener">View</a>` : ''}</td>`;
+      `<td>${has ? `<a class="btnlink" href="/api/file?batch=${encodeURIComponent(batch)}&path=${encodeURIComponent(r.file)}" download>Download</a>` : ''}</td>`;
   }
 
   function totals() {
@@ -295,8 +317,11 @@
     $('tOrig').textContent = mb(o);
     $('tNew').textContent = mb(n);
     $('tSaved').textContent = o ? `${mb(Math.max(0, o - n))} (${((1 - n / o) * 100).toFixed(0)}%)` : '0';
+    const single = batch === 'single';
+    $('btnZip').classList.toggle('hidden', single);           // nothing to zip for one image
     $('btnZip').disabled = running || !ok.length;
-    $('btnOpen').disabled = !batch;
+    $('btnOpen').disabled = !batch || (single && !ok.length);
+    $('btnOpen').textContent = single ? 'Show in folder' : 'Open folder';
   }
 
   async function processJob(job, opts) {
@@ -322,7 +347,8 @@
     const maxMB = parseFloat($('maxMB').value) > 0 ? parseFloat($('maxMB').value) : 0;
     let resp;
     try {
-      resp = await fetch('/api/batch', { method: 'POST', headers: API_HEADERS });
+      // One image → saved straight into Downloads; several → a new OptimizedImages_<date> folder.
+      resp = await fetch('/api/batch?count=' + chosen().length, { method: 'POST', headers: API_HEADERS });
       if (!resp.ok) throw new Error();
     } catch (e) { $('offline').classList.remove('hidden'); return; }
     const b = await resp.json();
@@ -332,7 +358,9 @@
     ['btnClear', 'btnFiles', 'btnFolder', 'convert', 'incSub'].forEach((id) => { $(id).disabled = true; });
     $('results').classList.remove('hidden');
     $('tbody').innerHTML = '';
-    $('folder').textContent = '✓ Optimized images are saved automatically (no need to download them) to: ' + b.folder;
+    $('folder').textContent = batch === 'single'
+      ? '✓ The optimized image is saved automatically (no need to download it) directly in: ' + b.folder
+      : '✓ Optimized images are saved automatically (no need to download them) to: ' + b.folder;
     // Output goes straight into OptimizedImages_<date>/ — drop the selected folder's own name
     // (only deeper sub-folders, if included, are kept).
     const outPath = (p) => (p.includes('/') ? p.split('/').slice(1).join('/') : p);
@@ -358,7 +386,35 @@
     ['btnClear', 'btnFiles', 'btnFolder', 'convert', 'incSub'].forEach((id) => { $(id).disabled = false; });
     $('ptext').textContent = stop ? 'Stopped' : 'Finished';
     totals();
+    notifyDone(b.folder);
   };
+
+  // Completion notice: files are written straight to Downloads by the local server,
+  // so the browser shows no download popup of its own.
+  const baseTitle = document.title;
+  let toastTimer = null;
+  function hideToast() { $('toast').classList.remove('show'); clearTimeout(toastTimer); }
+  function notifyDone(folder) {
+    const saved = jobs.filter((j) => j.state === 'done' || j.state === 'warn').length;
+    const failed = jobs.length - saved;
+    const t = $('toast');
+    t.classList.toggle('warn', failed > 0 || saved === 0);
+    $('toastTitle').textContent = saved
+      ? `✓ ${saved} image${saved === 1 ? '' : 's'} saved to your computer` + (failed ? ` (${failed} not saved)` : '')
+      : 'No images were saved';
+    const one = batch === 'single' && jobs[0] && jobs[0].res && jobs[0].res.file;
+    $('toastBody').textContent = !saved ? 'Check the Status column for details.'
+      : one ? 'Saved automatically as: ' + folder + '/' + one
+      : 'Saved automatically in: ' + folder;
+    $('toastOpen').classList.toggle('hidden', !saved);
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 12000);
+    if (document.hidden && saved) document.title = `✓ ${saved} saved · ${baseTitle}`;
+  }
+  $('toastClose').onclick = hideToast;
+  $('toastOpen').onclick = () => { $('btnOpen').click(); hideToast(); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = baseTitle; });
 
   $('btnClear').onclick = () => {
     if (running) return;
@@ -370,7 +426,11 @@
   $('incSub').onchange = updateSelection;
 
   $('btnZip').onclick = () => { if (batch) location.href = '/api/zip?batch=' + encodeURIComponent(batch); };
-  $('btnOpen').onclick = () => fetch('/api/open?batch=' + encodeURIComponent(batch || ''), { method: 'POST', headers: API_HEADERS });
+  $('btnOpen').onclick = () => {
+    const qs = new URLSearchParams({ batch: batch || '' });
+    if (batch === 'single' && jobs[0] && jobs[0].res && jobs[0].res.file) qs.set('path', jobs[0].res.file);
+    fetch('/api/open?' + qs, { method: 'POST', headers: API_HEADERS });
+  };
 })();
 </script>
 </body>

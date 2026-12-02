@@ -65,6 +65,7 @@ WORKERS = max(1, min(4, (os.cpu_count() or 2) // 2))
 _pool = ThreadPoolExecutor(max_workers=WORKERS)   # Pillow releases the GIL while coding images
 _name_lock = threading.Lock()
 BATCH_PREFIX = "OptimizedImages_"
+SINGLE_BATCH = "single"   # one image: saved straight into Downloads, no batch folder
 BATCH_RE = re.compile(r"^OptimizedImages_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?$")
 
 
@@ -78,6 +79,8 @@ def safe_relpath(raw: str) -> PurePosixPath:
 
 
 def batch_dir(batch: str) -> Path:
+    if batch == SINGLE_BATCH:
+        return OUTPUT_ROOT.resolve()
     if not BATCH_RE.match(batch or ""):
         raise ValueError("bad batch id")
     d = (OUTPUT_ROOT / batch).resolve()
@@ -101,13 +104,30 @@ def reserve_path(folder: Path, rel: PurePosixPath, ext: str) -> Path:
             n += 1
 
 
-def open_folder(path: Path) -> None:
+def open_folder(path: Path, select: Path | None = None) -> None:
+    """Open a folder; if `select` is given, highlight that file in it (macOS / Windows)."""
+    if select is not None and select.is_file():
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", str(select)])
+            return
+        if os.name == "nt":
+            subprocess.Popen(["explorer", "/select,", str(select)])
+            return
     if sys.platform == "darwin":
         subprocess.Popen(["open", str(path)])
     elif os.name == "nt":
         os.startfile(str(path))  # type: ignore[attr-defined]
     else:
         subprocess.Popen(["xdg-open", str(path)])
+
+
+def single_file(name: str) -> Path:
+    """A single-image result saved directly in Downloads (only image files, no sub-paths)."""
+    p = (OUTPUT_ROOT / PurePosixPath(name).name).resolve()
+    if p.parent != OUTPUT_ROOT.resolve() or p.suffix.lower() not in (".jpg", ".jpeg", ".png", ".webp", ".avif") \
+            or not p.is_file():
+        raise ValueError("not found")
+    return p
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -174,13 +194,18 @@ class Handler(BaseHTTPRequestHandler):
                                    "workers": WORKERS, "output": str(OUTPUT_ROOT)})
             if url.path == "/api/file":
                 d = batch_dir(q.get("batch", ""))
-                p = (d / q.get("path", "")).resolve()
+                if q.get("batch") == SINGLE_BATCH:
+                    p = single_file(q.get("path", ""))
+                else:
+                    p = (d / q.get("path", "")).resolve()
                 if d not in p.parents or not p.is_file():
                     return self._error(404, "not found")
                 ctype = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                          ".webp": "image/webp", ".avif": "image/avif"}.get(p.suffix.lower(), "application/octet-stream")
                 return self._send_file(p, ctype, p.name, inline=q.get("inline") == "1")
             if url.path == "/api/zip":
+                if q.get("batch") == SINGLE_BATCH:
+                    return self._error(400, "nothing to zip for a single image")
                 d = batch_dir(q.get("batch", ""))
                 with tempfile.TemporaryDirectory() as tmp:
                     zpath = Path(tmp) / "optimized-images.zip"
@@ -205,6 +230,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if url.path == "/api/batch":
                 OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+                if q.get("count") == "1":
+                    return self._json({"batch": SINGLE_BATCH, "folder": str(OUTPUT_ROOT)})
                 with _name_lock:
                     base = BATCH_PREFIX + time.strftime("%Y-%m-%d_%H-%M-%S")
                     name, n = base, 2
@@ -213,7 +240,10 @@ class Handler(BaseHTTPRequestHandler):
                     (OUTPUT_ROOT / name).mkdir()
                 return self._json({"batch": name, "folder": str(OUTPUT_ROOT / name)})
             if url.path == "/api/open":
-                open_folder(batch_dir(q.get("batch", "")) if q.get("batch") else OUTPUT_ROOT)
+                if q.get("batch") == SINGLE_BATCH and q.get("path"):
+                    open_folder(OUTPUT_ROOT, select=single_file(q["path"]))
+                else:
+                    open_folder(batch_dir(q.get("batch", "")) if q.get("batch") else OUTPUT_ROOT)
                 return self._json({"ok": True})
             if url.path == "/api/optimize":
                 return self._optimize(q)
@@ -249,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:  # noqa: BLE001
             return self._json({"status": "error", "note": f"Could not process image: {exc}", "origSize": length})
 
+        if q.get("batch") == SINGLE_BATCH:
+            rel = PurePosixPath(rel.name)          # never create sub-folders inside Downloads
         out = reserve_path(d, rel, optimizer.output_extension(rel.name, convert))
         out.write_bytes(r.data)
         return self._json({

@@ -65,8 +65,8 @@ You can keep the whole **`image-optimizer`** folder anywhere: Desktop, Documents
    - To include sub-folder images too, tick **"Include images in sub-folders"**.
    - Chrome may ask something like "Upload 463 files to this site?". This is Chrome's own warning. The count includes sub-folders and all other files, and the files only go to this app on your own computer. Click **Upload**.
 2. Choose a mode:
+   - **Convert format ticked (default, with WebP selected):** images are converted to **WebP**, or **AVIF** if you pick it, and their size is reduced too.
    - **Convert format unticked:** the format stays the same, only the size is reduced (`photo.jpg` → `photo.jpg`).
-   - **Convert format ticked:** images are converted to **WebP** (default) or **AVIF**, and their size is reduced too.
 3. Set the **Maximum output size** (default 3 MB). Leave the box empty for no limit.
 4. Click **Start Optimization**.
 
@@ -74,11 +74,20 @@ You can keep the whole **`image-optimizer`** folder anywhere: Desktop, Documents
 
 ## 4. Where are images saved? Are they downloaded automatically?
 
-**Yes, images are saved automatically.** Each image is saved as soon as it finishes, here:
+**Yes, images are saved automatically.** Each image is saved as soon as it finishes, and a notice pops up when the run is done.
+
+**One image:** saved straight into Downloads, with no extra folder.
 
 ```
 Downloads/
-└── OptimizedImages_2026-11-17_10-58-32/     ← a new folder with the date and time on every run
+└── photo.webp                                ← if the name is taken: photo-2.webp
+```
+
+**More than one image:** saved in a new folder named with the date and time.
+
+```
+Downloads/
+└── OptimizedImages_2026-11-17_10-58-32/     ← a new folder on every run
     ├── photo.jpg
     ├── logo.webp
     └── ...
@@ -86,9 +95,9 @@ Downloads/
 
 - **No nested folders.** Even when you select a folder, the images go straight into `OptimizedImages_<date-time>`. Only when "Include images in sub-folders" is ticked do sub-folder images keep their own sub-folders, so files with the same name don't collide.
 - **No button to press.** When processing finishes, the files are already in Downloads.
-- **Open folder** opens that folder.
-- **View** shows the image in the browser.
-- **Download all (ZIP)** gives you all images in one ZIP file, handy for sending to someone.
+- **Open folder** opens that folder. For a single image it's called **Show in folder** and highlights the file.
+- **Download** (on each row) downloads just that one image, with no ZIP needed.
+- **Download all (ZIP)** gives you all images in one ZIP file, handy for sending to someone. It is hidden for a single image.
 - **Your originals are never changed.** Original images are never modified or deleted. New files are always created.
 - **To save somewhere other than Downloads**, set `IMAGE_OPTIMIZER_OUTPUT` before starting the app. The `OptimizedImages_<date-time>` folder will then be created there. Example:
   `IMAGE_OPTIMIZER_OUTPUT=~/Desktop .venv/bin/python app.py`
